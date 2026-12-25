@@ -1,0 +1,179 @@
+use bevy::input::mouse::{AccumulatedMouseMotion, AccumulatedMouseScroll};
+use bevy::pbr::DistanceFog;
+use bevy::pbr::FogFalloff;
+use bevy::prelude::*;
+
+use crate::world::terrain::{TerrainMap, WORLD_HALF_SIZE};
+
+/// AoE4-style pan-orbit-zoom 3D RTS camera rig.
+#[derive(Component, Debug, Clone)]
+pub struct RtsCamera {
+    pub focus: Vec3,
+    pub yaw: f32,
+    pub pitch: f32,
+    pub distance: f32,
+}
+
+impl Default for RtsCamera {
+    fn default() -> Self {
+        Self {
+            focus: Vec3::new(0.0, 10.5, 4.0),
+            yaw: 0.35,
+            pitch: 0.74,
+            distance: 48.0,
+        }
+    }
+}
+
+/// Spawns the main 3D RTS camera with golden-hour atmospheric distance fog.
+pub fn spawn_rts_camera(mut commands: Commands) {
+    let rig = RtsCamera::default();
+    let transform = compute_camera_transform(&rig);
+
+    commands.spawn((
+        Name::new("RtsCamera"),
+        Camera3d::default(),
+        transform,
+        DistanceFog {
+            color: Color::srgb(0.76, 0.72, 0.60),
+            falloff: FogFalloff::Linear {
+                start: 68.0,
+                end: 195.0,
+            },
+            ..default()
+        },
+        rig,
+    ));
+}
+
+/// Smooth AoE4-style camera controls: WASD/Arrows pan, edge pan, wheel zoom, middle-mouse or Q/E orbit.
+#[allow(clippy::too_many_arguments)]
+pub fn update_rts_camera(
+    time: Res<Time>,
+    keys: Res<ButtonInput<KeyCode>>,
+    mouse_buttons: Res<ButtonInput<MouseButton>>,
+    mouse_motion: Res<AccumulatedMouseMotion>,
+    mouse_scroll: Res<AccumulatedMouseScroll>,
+    windows: Query<&Window>,
+    terrain: Res<TerrainMap>,
+    mut query: Query<(&mut RtsCamera, &mut Transform)>,
+) {
+    let dt = time.delta_secs();
+    let Ok((mut rig, mut tf)) = query.single_mut() else {
+        return;
+    };
+
+    // Orbit via middle mouse drag or Q/E keys.
+    if mouse_buttons.pressed(MouseButton::Middle) {
+        let delta = mouse_motion.delta;
+        rig.yaw -= delta.x * 0.0055;
+        rig.pitch = (rig.pitch + delta.y * 0.0045).clamp(0.32, 1.32);
+    }
+    if keys.pressed(KeyCode::KeyQ) {
+        rig.yaw += dt * 1.45;
+    }
+    if keys.pressed(KeyCode::KeyE) {
+        rig.yaw -= dt * 1.45;
+    }
+
+    // Zoom with mouse wheel.
+    let scroll_y = mouse_scroll.delta.y;
+    if scroll_y.abs() > 0.01 {
+        rig.distance = (rig.distance - scroll_y * 4.2).clamp(16.0, 118.0);
+    }
+
+    // Keyboard pan.
+    let mut pan_input = Vec2::ZERO;
+    if keys.pressed(KeyCode::KeyW) || keys.pressed(KeyCode::ArrowUp) {
+        pan_input.y += 1.0;
+    }
+    if keys.pressed(KeyCode::KeyS) || keys.pressed(KeyCode::ArrowDown) {
+        pan_input.y -= 1.0;
+    }
+    if keys.pressed(KeyCode::KeyD) || keys.pressed(KeyCode::ArrowRight) {
+        pan_input.x += 1.0;
+    }
+    if keys.pressed(KeyCode::KeyA) || keys.pressed(KeyCode::ArrowLeft) {
+        pan_input.x -= 1.0;
+    }
+
+    // Subtle edge pan when cursor hugs viewport borders.
+    if let Ok(window) = windows.single()
+        && let Some(cursor) = window.cursor_position()
+    {
+        let edge = 18.0;
+        if cursor.x < edge {
+            pan_input.x -= 0.7;
+        } else if cursor.x > window.width() - edge {
+            pan_input.x += 0.7;
+        }
+        if cursor.y < edge {
+            pan_input.y += 0.7;
+        } else if cursor.y > window.height() - edge {
+            pan_input.y -= 0.7;
+        }
+    }
+
+    if pan_input.length_squared() > 0.0 {
+        let forward = Vec3::new(-rig.yaw.sin(), 0.0, -rig.yaw.cos());
+        let right = Vec3::new(rig.yaw.cos(), 0.0, -rig.yaw.sin());
+        let speed = 28.0 * (rig.distance / 48.0).clamp(0.6, 2.2);
+        let dir = (forward * pan_input.y + right * pan_input.x).normalize_or_zero();
+        rig.focus += dir * speed * dt;
+        rig.focus.x = rig
+            .focus
+            .x
+            .clamp(-WORLD_HALF_SIZE + 14.0, WORLD_HALF_SIZE - 14.0);
+        rig.focus.z = rig
+            .focus
+            .z
+            .clamp(-WORLD_HALF_SIZE + 14.0, WORLD_HALF_SIZE - 14.0);
+    }
+
+    // Smoothly track terrain height underneath the focus point.
+    let target_y = terrain.height_at(rig.focus.x, rig.focus.z).max(1.5);
+    rig.focus.y += (target_y - rig.focus.y) * (dt * 6.0).min(1.0);
+
+    *tf = compute_camera_transform(&rig);
+}
+
+fn compute_camera_transform(rig: &RtsCamera) -> Transform {
+    let horiz = rig.distance * rig.pitch.cos();
+    let vert = rig.distance * rig.pitch.sin();
+    let offset = Vec3::new(rig.yaw.sin() * horiz, vert, rig.yaw.cos() * horiz);
+    Transform::from_translation(rig.focus + offset).looking_at(rig.focus, Vec3::Y)
+}
+
+/// Projects the active mouse cursor position onto the terrain surface (approximate ray-march).
+#[must_use]
+pub fn cursor_ground_pos(
+    windows: &Query<&Window>,
+    camera_query: &Query<(&Camera, &GlobalTransform), With<RtsCamera>>,
+    terrain: &TerrainMap,
+) -> Option<Vec2> {
+    let window = windows.single().ok()?;
+    let cursor = window.cursor_position()?;
+    let (camera, cam_tf) = camera_query.single().ok()?;
+    let ray = camera.viewport_to_world(cam_tf, cursor).ok()?;
+
+    // Coarse ray-march against the heightmap.
+    let mut t = 1.0;
+    while t < 240.0 {
+        let p = ray.origin + ray.direction * t;
+        let h = terrain.height_at(p.x, p.z);
+        if p.y <= h {
+            return Some(Vec2::new(p.x, p.z));
+        }
+        t += 1.6;
+    }
+
+    // Fallback plane intersection at Y = 0.
+    if ray.direction.y.abs() > 0.001 {
+        let plane_t = -ray.origin.y / ray.direction.y;
+        if plane_t > 0.0 {
+            let p = ray.origin + ray.direction * plane_t;
+            return Some(Vec2::new(p.x, p.z));
+        }
+    }
+    None
+}

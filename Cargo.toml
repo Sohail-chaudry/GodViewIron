@@ -1,0 +1,29 @@
+[package]
+name = "god_view_iron_and_faith"
+version = "0.1.0"
+edition = "2024"
+description = "GOD VIEW: IRON & FAITH — 3D Medieval RTS + God-Sandbox in Rust / Bevy 0.20.1"
+license = "MIT OR Apache-2.0"
+
+[[bin]]
+name = "GodView-IronAndFaith"
+path = "src/main.rs"
+
+[dependencies]
+bevy = { version = "0.20.1", default-features = true }
+noise = "0.9"
+rand = "0.9"
+ron = "0.12"
+serde = { version = "1.0", features = ["derive"] }
+
+[profile.dev]
+opt-level = 1
+
+[profile.dev.package."*"]
+opt-level = 3
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 1
+strip = true
