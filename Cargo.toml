@@ -37,7 +37,7 @@ orientation = "landscape"
 resizeable_activity = false
 
 [package.metadata.android.sdk]
-min_sdk_version = 24
+min_sdk_version = 26
 target_sdk_version = 35
 
 [profile.dev]
