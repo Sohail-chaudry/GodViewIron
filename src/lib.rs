@@ -54,17 +54,23 @@ pub enum GameState {
 /// Shared application entry point for desktop (`main.rs`) and Android (`#[bevy_main]`).
 #[bevy_main]
 pub fn main() {
-    let balance = BalanceConfig::load_or_default("config/balance.ron");
+    let balance = if cfg!(target_os = "android") {
+        BalanceConfig::default()
+    } else {
+        BalanceConfig::load_or_default("config/balance.ron")
+    };
     let terrain = TerrainMap::default();
     let nav_grid = NavGrid::from_terrain(&terrain);
     let resources = KingdomResources::from(&balance);
     let wave_director = SiegeWaveDirector::from_balance(&balance);
 
     // Prefer DX12 on Windows for better stability/performance on Intel UHD integrated GPUs;
-    // keep automatic backend selection (Vulkan on Android Pixel / Linux).
+    // allow Vulkan with GLES fallback on Android Pixel devices.
     let wgpu_settings = WgpuSettings {
         backends: if cfg!(target_os = "windows") {
             Some(Backends::DX12)
+        } else if cfg!(target_os = "android") {
+            Some(Backends::VULKAN | Backends::GL)
         } else {
             None
         },

@@ -33,6 +33,7 @@ pub fn spawn_rts_camera(mut commands: Commands) {
     commands.spawn((
         Name::new("RtsCamera"),
         Camera3d::default(),
+        Msaa::Off,
         transform,
         DistanceFog {
             color: Color::srgb(0.66, 0.76, 0.86),

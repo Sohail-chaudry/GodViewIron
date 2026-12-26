@@ -5,6 +5,9 @@ on:
     branches: [ main, master ]
   workflow_dispatch:
 
+permissions:
+  contents: write
+
 env:
   CARGO_TERM_COLOR: always
 
@@ -31,9 +34,8 @@ jobs:
           SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
           SDKMANAGER="$(find "$SDK_ROOT/cmdline-tools" -name sdkmanager -type f | sort -V | tail -n 1)"
           echo "Using SDK_ROOT=$SDK_ROOT"
-          echo "Using SDKMANAGER=$SDKMANAGER"
           yes | "$SDKMANAGER" --licenses > /dev/null || true
-          "$SDKMANAGER" "platforms;android-35" "build-tools;35.0.0" "ndk;27.2.12479018"
+          "$SDKMANAGER" "platforms;android-34" "build-tools;35.0.0" "ndk;27.2.12479018"
           echo "ANDROID_HOME=$SDK_ROOT" >> "$GITHUB_ENV"
           echo "ANDROID_SDK_ROOT=$SDK_ROOT" >> "$GITHUB_ENV"
           echo "ANDROID_NDK_ROOT=$SDK_ROOT/ndk/27.2.12479018" >> "$GITHUB_ENV"
@@ -46,7 +48,7 @@ jobs:
       - name: Cache Cargo registry and build artifacts
         uses: Swatinem/rust-cache@v2
         with:
-          key: android-arm64
+          key: android-arm64-v2
 
       - name: Install cargo-apk
         run: cargo install cargo-apk --locked
@@ -60,10 +62,12 @@ jobs:
             -storepass godview_dev_keystore -keypass godview_dev_keystore \
             -dname "CN=GodView, OU=Dev, O=GodView, L=NA, S=NA, C=US"
 
-      - name: Build Android ARM64 APK
+      - name: Build Android ARM64 APK (16KB page aligned)
+        env:
+          RUSTFLAGS: "-C link-arg=-Wl,-z,max-page-size=16384 -C link-arg=-Wl,-z,common-page-size=16384"
         run: cargo apk build --release --lib
 
-      - name: Stage and upload APK artifact
+      - name: Stage APK artifact
         run: |
           mkdir -p dist
           cp target/release/apk/GodView-IronAndFaith.apk dist/GodView-Android-arm64.apk
@@ -74,3 +78,19 @@ jobs:
           name: GodView-Android-arm64
           path: dist/GodView-Android-arm64.apk
           if-no-files-found: error
+
+      - name: Publish direct APK to GitHub Releases
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v0.2.1-android
+          name: "God View: Iron & Faith v0.2.1 (Android APK)"
+          body: |
+            Tap **`GodView-Android-arm64.apk`** below to download and install directly on your Pixel / Android phone (no unzipping required!).
+
+            **Fixes in v0.2.1:**
+            - Disabled `Msaa::Sample4` default (`Msaa::Off`) to prevent instant Vulkan swapchain crash on mobile GPUs.
+            - Enabled 16 KB ELF page alignment (`max-page-size=16384`) for Android 15/16 Pixel kernels.
+            - Added Vulkan + OpenGL ES fallback backend selection and safe in-memory config fallback on Android.
+            - Set `target_sdk_version = 34` for `NativeActivity` stability.
+          files: dist/GodView-Android-arm64.apk
+          make_latest: "true"

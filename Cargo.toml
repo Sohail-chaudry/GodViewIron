@@ -1,6 +1,6 @@
 [package]
 name = "god_view_iron_and_faith"
-version = "0.2.0"
+version = "0.2.1"
 edition = "2024"
 description = "GOD VIEW: IRON & FAITH — 3D Medieval RTS + God-Sandbox in Rust / Bevy 0.20.1"
 license = "MIT OR Apache-2.0"
@@ -38,7 +38,7 @@ resizeable_activity = false
 
 [package.metadata.android.sdk]
 min_sdk_version = 26
-target_sdk_version = 35
+target_sdk_version = 34
 
 [package.metadata.android.signing.release]
 path = "android-release.keystore"
