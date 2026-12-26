@@ -1,3 +1,5 @@
+use bevy::ecs::system::SystemParam;
+use bevy::picking::events::PointerClick;
 use bevy::picking::hover::Hovered;
 use bevy::prelude::*;
 use bevy::text::FontSize;
@@ -7,12 +9,12 @@ use bevy::ui_widgets::Button;
 use crate::GameState;
 use crate::config::BalanceConfig;
 use crate::god_sim::agent::{
-    ChronicleLog, CitizenMind, Faction, SelectedEntity, Unit, WorldChronology,
+    ChronicleLog, CitizenMind, Faction, SelectedEntity, Unit, UnitKind, WorldChronology,
 };
 use crate::god_sim::memory::MemoryBank;
 use crate::god_sim::miracles::{DivinePower, PendingMiracleCast, PowerCooldowns};
 use crate::god_sim::whisperer::WhispererDirector;
-use crate::rts::economy::{Building, KingdomResources};
+use crate::rts::economy::{BuildPlacementState, Building, BuildingKind, KingdomResources};
 use crate::rts::waves::SiegeWaveDirector;
 
 #[derive(Component)]
@@ -39,46 +41,103 @@ pub struct PowerButton(pub DivinePower);
 #[derive(Component)]
 pub struct StartButton;
 
-/// Spawns the minimalist, high-contrast medieval HUD overlay.
+#[derive(Component)]
+pub struct RallyToggleButton;
+
+#[derive(Component)]
+pub struct QuickBuildButton(pub BuildingKind);
+
+#[derive(Component)]
+pub struct QuickTrainButton(pub UnitKind);
+
+#[derive(Component)]
+pub struct PauseButton;
+
+/// Spawns the minimalist, high-contrast medieval HUD overlay with touch-friendly buttons.
 pub fn spawn_hud(mut commands: Commands) {
-    // Top resource bar & Faith vs. Whisperer balance gauge.
+    // Top resource bar & Faith vs. Whisperer balance gauge + Pause button.
     commands
         .spawn((
             Node {
                 position_type: PositionType::Absolute,
-                top: Val::Px(10.0),
-                left: Val::Px(12.0),
-                right: Val::Px(12.0),
+                top: Val::Px(8.0),
+                left: Val::Px(10.0),
+                right: Val::Px(10.0),
                 flex_direction: FlexDirection::Column,
-                row_gap: Val::Px(6.0),
-                padding: UiRect::axes(Val::Px(14.0), Val::Px(8.0)),
+                row_gap: Val::Px(5.0),
+                padding: UiRect::axes(Val::Px(12.0), Val::Px(7.0)),
                 border: UiRect::all(Val::Px(1.0)),
                 ..default()
             },
-            BackgroundColor(Color::srgba(0.08, 0.08, 0.10, 0.84)),
-            BorderColor::all(Color::srgba(0.82, 0.68, 0.34, 0.72)),
+            BackgroundColor(Color::srgba(0.06, 0.07, 0.10, 0.86)),
+            BorderColor::all(Color::srgba(0.86, 0.70, 0.32, 0.78)),
         ))
         .with_children(|parent| {
-            parent.spawn((
-                ResourceBarText,
-                Text::new("GOD VIEW: IRON & FAITH"),
-                TextFont {
-                    font_size: FontSize::Px(16.0),
+            parent
+                .spawn(Node {
+                    width: Val::Percent(100.0),
+                    flex_direction: FlexDirection::Row,
+                    justify_content: JustifyContent::SpaceBetween,
+                    align_items: AlignItems::Center,
+                    column_gap: Val::Px(10.0),
                     ..default()
-                },
-                TextColor(Color::srgb(0.96, 0.91, 0.76)),
-            ));
+                })
+                .with_children(|top_row| {
+                    top_row.spawn((
+                        ResourceBarText,
+                        Text::new("GOD VIEW: IRON & FAITH"),
+                        TextFont {
+                            font_size: FontSize::Px(14.5),
+                            ..default()
+                        },
+                        TextColor(Color::srgb(0.98, 0.92, 0.76)),
+                    ));
+
+                    top_row
+                        .spawn((
+                            Button,
+                            PauseButton,
+                            Node {
+                                padding: UiRect::axes(Val::Px(12.0), Val::Px(4.0)),
+                                border: UiRect::all(Val::Px(1.0)),
+                                ..default()
+                            },
+                            BackgroundColor(Color::srgba(0.18, 0.16, 0.14, 0.92)),
+                            BorderColor::all(Color::srgba(0.88, 0.72, 0.32, 0.85)),
+                        ))
+                        .observe(
+                            |_click: On<PointerClick>,
+                             state: Res<State<GameState>>,
+                             mut next_state: ResMut<NextState<GameState>>| {
+                                match state.get() {
+                                    GameState::Playing => next_state.set(GameState::Paused),
+                                    GameState::Paused => next_state.set(GameState::Playing),
+                                    _ => {}
+                                }
+                            },
+                        )
+                        .with_children(|btn| {
+                            btn.spawn((
+                                Text::new("II"),
+                                TextFont {
+                                    font_size: FontSize::Px(13.0),
+                                    ..default()
+                                },
+                                TextColor(Color::srgb(0.98, 0.92, 0.74)),
+                            ));
+                        });
+                });
 
             // Faith vs. Whisperer tug-of-war bar.
             parent
                 .spawn((
                     Node {
                         width: Val::Percent(100.0),
-                        height: Val::Px(8.0),
+                        height: Val::Px(7.0),
                         flex_direction: FlexDirection::Row,
                         ..default()
                     },
-                    BackgroundColor(Color::srgba(0.18, 0.18, 0.22, 0.9)),
+                    BackgroundColor(Color::srgba(0.18, 0.18, 0.24, 0.92)),
                 ))
                 .with_children(|bar| {
                     bar.spawn((
@@ -88,7 +147,7 @@ pub fn spawn_hud(mut commands: Commands) {
                             height: Val::Percent(100.0),
                             ..default()
                         },
-                        BackgroundColor(Color::srgb(0.94, 0.76, 0.24)),
+                        BackgroundColor(Color::srgb(0.96, 0.78, 0.22)),
                     ));
                     bar.spawn((
                         WhispererBarFill,
@@ -97,7 +156,7 @@ pub fn spawn_hud(mut commands: Commands) {
                             height: Val::Percent(100.0),
                             ..default()
                         },
-                        BackgroundColor(Color::srgb(0.62, 0.18, 0.88)),
+                        BackgroundColor(Color::srgb(0.66, 0.18, 0.92)),
                     ));
                 });
         });
@@ -107,25 +166,25 @@ pub fn spawn_hud(mut commands: Commands) {
         .spawn((
             Node {
                 position_type: PositionType::Absolute,
-                top: Val::Px(76.0),
-                left: Val::Px(12.0),
-                width: Val::Px(340.0),
-                padding: UiRect::all(Val::Px(10.0)),
+                top: Val::Px(68.0),
+                left: Val::Px(10.0),
+                width: Val::Px(310.0),
+                padding: UiRect::all(Val::Px(8.0)),
                 border: UiRect::all(Val::Px(1.0)),
                 ..default()
             },
-            BackgroundColor(Color::srgba(0.07, 0.07, 0.09, 0.76)),
-            BorderColor::all(Color::srgba(0.55, 0.48, 0.34, 0.55)),
+            BackgroundColor(Color::srgba(0.06, 0.07, 0.10, 0.74)),
+            BorderColor::all(Color::srgba(0.55, 0.48, 0.34, 0.52)),
         ))
         .with_children(|parent| {
             parent.spawn((
                 ChronicleText,
                 Text::new("CHRONICLE"),
                 TextFont {
-                    font_size: FontSize::Px(12.5),
+                    font_size: FontSize::Px(11.5),
                     ..default()
                 },
-                TextColor(Color::srgb(0.88, 0.84, 0.76)),
+                TextColor(Color::srgb(0.90, 0.86, 0.78)),
             ));
         });
 
@@ -134,92 +193,203 @@ pub fn spawn_hud(mut commands: Commands) {
         .spawn((
             Node {
                 position_type: PositionType::Absolute,
-                top: Val::Px(76.0),
-                right: Val::Px(12.0),
-                width: Val::Px(285.0),
-                padding: UiRect::all(Val::Px(10.0)),
+                top: Val::Px(68.0),
+                right: Val::Px(10.0),
+                width: Val::Px(265.0),
+                padding: UiRect::all(Val::Px(8.0)),
                 border: UiRect::all(Val::Px(1.0)),
                 ..default()
             },
-            BackgroundColor(Color::srgba(0.07, 0.07, 0.09, 0.78)),
-            BorderColor::all(Color::srgba(0.72, 0.58, 0.30, 0.58)),
+            BackgroundColor(Color::srgba(0.06, 0.07, 0.10, 0.78)),
+            BorderColor::all(Color::srgba(0.76, 0.60, 0.30, 0.60)),
         ))
         .with_children(|parent| {
             parent.spawn((
                 InspectorText,
-                Text::new("INSPECTOR\nClick any unit or building."),
+                Text::new("INSPECTOR\nTap or click any unit or building."),
                 TextFont {
-                    font_size: FontSize::Px(13.0),
+                    font_size: FontSize::Px(12.0),
                     ..default()
                 },
-                TextColor(Color::srgb(0.92, 0.89, 0.82)),
+                TextColor(Color::srgb(0.93, 0.90, 0.84)),
             ));
         });
 
-    // Bottom Divine Powers hotbar + quick controls hint.
+    // Bottom touch-friendly controls: Divine Powers + Rally + Build + Train.
     commands
-        .spawn((
-            Node {
-                position_type: PositionType::Absolute,
-                bottom: Val::Px(12.0),
-                left: Val::Px(12.0),
-                right: Val::Px(12.0),
-                flex_direction: FlexDirection::Column,
-                align_items: AlignItems::Center,
-                row_gap: Val::Px(6.0),
-                ..default()
-            },
-        ))
+        .spawn(Node {
+            position_type: PositionType::Absolute,
+            bottom: Val::Px(10.0),
+            left: Val::Px(8.0),
+            right: Val::Px(8.0),
+            flex_direction: FlexDirection::Column,
+            align_items: AlignItems::Center,
+            row_gap: Val::Px(6.0),
+            ..default()
+        })
         .with_children(|root| {
-            root.spawn((Node {
+            // Row 1: Divine Powers + Rally Edict button.
+            root.spawn(Node {
                 flex_direction: FlexDirection::Row,
-                column_gap: Val::Px(10.0),
+                column_gap: Val::Px(8.0),
+                flex_wrap: FlexWrap::Wrap,
+                justify_content: JustifyContent::Center,
                 ..default()
-            },))
-                .with_children(|row| {
-                    let powers = [
-                        (DivinePower::BlessingOfPlenty, "[1] Blessing (20)"),
-                        (DivinePower::PillarOfFire, "[2] Smite (30)"),
-                        (DivinePower::ProphetsVision, "[3] Prophet (35)"),
-                        (DivinePower::TempestOmen, "[4] Tempest (25)"),
-                    ];
-                    for (power, label) in powers {
-                        row.spawn((
-                            Button,
-                            PowerButton(power),
-                            Node {
-                                padding: UiRect::axes(Val::Px(14.0), Val::Px(8.0)),
-                                border: UiRect::all(Val::Px(1.0)),
+            })
+            .with_children(|row| {
+                let powers = [
+                    (DivinePower::BlessingOfPlenty, "Blessing (20)"),
+                    (DivinePower::PillarOfFire, "Smite (30)"),
+                    (DivinePower::ProphetsVision, "Prophet (35)"),
+                    (DivinePower::TempestOmen, "Tempest (25)"),
+                ];
+                for (power, label) in powers {
+                    row.spawn((
+                        Button,
+                        PowerButton(power),
+                        Node {
+                            padding: UiRect::axes(Val::Px(14.0), Val::Px(9.0)),
+                            border: UiRect::all(Val::Px(1.5)),
+                            ..default()
+                        },
+                        BackgroundColor(Color::srgba(0.14, 0.12, 0.10, 0.92)),
+                        BorderColor::all(Color::srgba(0.92, 0.74, 0.28, 0.9)),
+                    ))
+                    .observe(
+                        move |_click: On<PointerClick>, mut pending: ResMut<PendingMiracleCast>| {
+                            pending.0 = Some(power);
+                        },
+                    )
+                    .with_children(|btn| {
+                        btn.spawn((
+                            Text::new(label),
+                            TextFont {
+                                font_size: FontSize::Px(13.0),
                                 ..default()
                             },
-                            BackgroundColor(Color::srgba(0.14, 0.12, 0.10, 0.90)),
-                            BorderColor::all(Color::srgba(0.90, 0.72, 0.28, 0.85)),
-                        ))
-                        .with_children(|btn| {
-                            btn.spawn((
-                                Text::new(label),
-                                TextFont {
-                                    font_size: FontSize::Px(13.5),
-                                    ..default()
-                                },
-                                TextColor(Color::srgb(0.98, 0.90, 0.68)),
-                            ));
-                        });
-                    }
-                });
+                            TextColor(Color::srgb(0.99, 0.91, 0.68)),
+                        ));
+                    });
+                }
 
-            root.spawn((
-                Text::new("WASD Pan | Wheel Zoom | MMB/Q/E Orbit | RMB Rally Edict | [5-9] Build | [V/K/X] Train | [P] Pause"),
-                TextFont {
-                    font_size: FontSize::Px(11.5),
-                    ..default()
-                },
-                TextColor(Color::srgba(0.92, 0.90, 0.84, 0.82)),
-            ));
+                // Touch-friendly Rally Banner toggle button.
+                row.spawn((
+                    Button,
+                    RallyToggleButton,
+                    Node {
+                        padding: UiRect::axes(Val::Px(14.0), Val::Px(9.0)),
+                        border: UiRect::all(Val::Px(1.5)),
+                        ..default()
+                    },
+                    BackgroundColor(Color::srgba(0.10, 0.18, 0.34, 0.92)),
+                    BorderColor::all(Color::srgba(0.38, 0.68, 1.0, 0.9)),
+                ))
+                .observe(
+                    |_click: On<PointerClick>,
+                     mut build: ResMut<BuildPlacementState>,
+                     mut chronicle: ResMut<ChronicleLog>| {
+                        build.rally_mode = !build.rally_mode;
+                        build.pending_building = None;
+                        if build.rally_mode {
+                            chronicle.push("Rally Mode ON: tap/click terrain to raise banner.");
+                        }
+                    },
+                )
+                .with_children(|btn| {
+                    btn.spawn((
+                        Text::new("Rally"),
+                        TextFont {
+                            font_size: FontSize::Px(13.0),
+                            ..default()
+                        },
+                        TextColor(Color::srgb(0.84, 0.92, 1.0)),
+                    ));
+                });
+            });
+
+            // Row 2: Compact touch Build & Train buttons.
+            root.spawn(Node {
+                flex_direction: FlexDirection::Row,
+                column_gap: Val::Px(6.0),
+                flex_wrap: FlexWrap::Wrap,
+                justify_content: JustifyContent::Center,
+                ..default()
+            })
+            .with_children(|row| {
+                for (kind, label) in [
+                    (BuildingKind::House, "+House"),
+                    (BuildingKind::Farm, "+Farm"),
+                    (BuildingKind::Watchtower, "+Tower"),
+                    (BuildingKind::Shrine, "+Shrine"),
+                ] {
+                    row.spawn((
+                        Button,
+                        QuickBuildButton(kind),
+                        Node {
+                            padding: UiRect::axes(Val::Px(10.0), Val::Px(6.0)),
+                            border: UiRect::all(Val::Px(1.0)),
+                            ..default()
+                        },
+                        BackgroundColor(Color::srgba(0.12, 0.14, 0.12, 0.88)),
+                        BorderColor::all(Color::srgba(0.62, 0.72, 0.48, 0.75)),
+                    ))
+                    .observe(
+                        move |_click: On<PointerClick>,
+                              mut build: ResMut<BuildPlacementState>,
+                              mut chronicle: ResMut<ChronicleLog>| {
+                            build.pending_building = Some(kind);
+                            build.rally_mode = false;
+                            chronicle
+                                .push(format!("Placement: {} (tap/click terrain).", kind.label()));
+                        },
+                    )
+                    .with_children(|btn| {
+                        btn.spawn((
+                            Text::new(label),
+                            TextFont {
+                                font_size: FontSize::Px(11.5),
+                                ..default()
+                            },
+                            TextColor(Color::srgb(0.88, 0.94, 0.82)),
+                        ));
+                    });
+                }
+
+                for (kind, label) in [
+                    (UnitKind::Villager, "+Vil"),
+                    (UnitKind::Knight, "+Knight"),
+                    (UnitKind::Archer, "+Archer"),
+                ] {
+                    row.spawn((
+                        Button,
+                        QuickTrainButton(kind),
+                        Node {
+                            padding: UiRect::axes(Val::Px(10.0), Val::Px(6.0)),
+                            border: UiRect::all(Val::Px(1.0)),
+                            ..default()
+                        },
+                        BackgroundColor(Color::srgba(0.16, 0.12, 0.10, 0.88)),
+                        BorderColor::all(Color::srgba(0.76, 0.56, 0.36, 0.78)),
+                    ))
+                    .observe(
+                        move |_click: On<PointerClick>, mut build: ResMut<BuildPlacementState>| {
+                            build.pending_train = Some(kind);
+                        },
+                    )
+                    .with_children(|btn| {
+                        btn.spawn((
+                            Text::new(label),
+                            TextFont {
+                                font_size: FontSize::Px(11.5),
+                                ..default()
+                            },
+                            TextColor(Color::srgb(0.96, 0.86, 0.72)),
+                        ));
+                    });
+                }
+            });
         });
 }
-
-use bevy::ecs::system::SystemParam;
 
 /// Grouped read-only HUD telemetry resources for [`update_hud_system`].
 #[derive(SystemParam)]
@@ -232,6 +402,7 @@ pub struct HudData<'w> {
     pub selected: Res<'w, SelectedEntity>,
     pub cooldowns: Res<'w, PowerCooldowns>,
     pub balance: Res<'w, BalanceConfig>,
+    pub build_state: Res<'w, BuildPlacementState>,
 }
 
 type ResourceTextQuery<'w, 's> = Query<
@@ -265,7 +436,19 @@ type InspectorTextQuery<'w, 's> = Query<
     ),
 >;
 
-/// Refreshes HUD resource numbers, Faith vs. Whisperer gauge, Chronicle log, and Inspector card.
+type PowerButtonQuery<'w, 's> = Query<
+    'w,
+    's,
+    (
+        Option<&'static Pressed>,
+        Option<&'static Hovered>,
+        &'static PowerButton,
+        &'static mut BackgroundColor,
+    ),
+    Without<RallyToggleButton>,
+>;
+
+/// Refreshes HUD resource numbers, Faith vs. Whisperer gauge, Chronicle log, Inspector card, and button highlights.
 #[allow(clippy::too_many_arguments)]
 pub fn update_hud_system(
     data: HudData,
@@ -276,13 +459,8 @@ pub fn update_hud_system(
     mut whisper_bar: Query<&mut Node, (With<WhispererBarFill>, Without<FaithBarFill>)>,
     units: Query<(&Unit, Option<&CitizenMind>, Option<&MemoryBank>)>,
     buildings: Query<&Building>,
-    mut buttons: Query<(
-        Option<&Pressed>,
-        Option<&Hovered>,
-        &PowerButton,
-        &mut BackgroundColor,
-    )>,
-    mut pending_miracle: ResMut<PendingMiracleCast>,
+    mut buttons: PowerButtonQuery,
+    mut rally_btn: Query<&mut BackgroundColor, With<RallyToggleButton>>,
 ) {
     let resources = &data.resources;
     let chronology = &data.chronology;
@@ -299,13 +477,12 @@ pub fn update_hud_system(
 
     if let Ok(mut text) = resource_text.single_mut() {
         text.0 = format!(
-            "Food: {}   Wood: {}   Stone: {}   Gold: {}   Faith: {:.0}/{:.0}   Pop: {}/{}   Gen: {}   Yr: {:.0}   Wave: {}/{} (Next: {:.0}s)   Whisperer: {:.0}%",
+            "Food {}  Wood {}  Stone {}  Gold {}  Faith {:.0}  Pop {}/{}  Gen {}  Yr {:.0}  Wave {}/{} ({:.0}s)  Doubt {:.0}%",
             resources.food,
             resources.wood,
             resources.stone,
             resources.gold,
             resources.faith,
-            resources.max_faith,
             pop,
             balance.max_population,
             chronology.highest_generation,
@@ -340,7 +517,7 @@ pub fn update_hud_system(
         if let Some(entity) = selected.0 {
             if let Ok((unit, mind_opt, mem_opt)) = units.get(entity) {
                 let mut info = format!(
-                    "{} [{}]\nRole: {}   HP: {:.0}/{:.0}\n",
+                    "{} [{}]\n{}   HP {:.0}/{:.0}\n",
                     unit.name,
                     unit.faction.label(),
                     unit.kind.label(),
@@ -349,7 +526,7 @@ pub fn update_hud_system(
                 );
                 if let Some(mind) = mind_opt {
                     info.push_str(&format!(
-                        "Trait: {}  Gen: {}  Age: {:.0}\nFaith: {:.0}%  Doubt: {:.0}%\nHunger: {:.0}%  Edict: {}\nIntent: {}\n",
+                        "{}  Gen {}  Age {:.0}\nFaith {:.0}%  Doubt {:.0}%\nHunger {:.0}%  {}\n{}\n",
                         mind.trait_kind.label(),
                         mind.generation,
                         mind.age_years,
@@ -360,16 +537,15 @@ pub fn update_hud_system(
                         mind.intent.label(),
                     ));
                     if mind.is_prophet {
-                        info.push_str("STATUS: ANOINTED PROPHET\n");
+                        info.push_str("ANOINTED PROPHET\n");
                     }
                 }
                 if let Some(mem) = mem_opt {
                     if let Some(strongest) = mem.strongest() {
                         info.push_str(&format!(
-                            "Memory: {} ({:.0}%, {})\n",
+                            "Memory: {} ({:.0}%)\n",
                             strongest.title,
                             strongest.strength * 100.0,
-                            strongest.tier().label()
                         ));
                     } else {
                         info.push_str("Memory: Forgotten past\n");
@@ -388,9 +564,7 @@ pub fn update_hud_system(
                 text.0 = "INSPECTOR\nSelection lost.".to_string();
             }
         } else {
-            text.0 =
-                "INSPECTOR\nClick any unit or building to view traits, Faith/Doubt & memories."
-                    .to_string();
+            text.0 = "INSPECTOR\nTap or click any unit/building.".to_string();
         }
     }
 
@@ -398,23 +572,28 @@ pub fn update_hud_system(
         let on_cd = cooldowns.remaining(btn.0) > 0.0;
         let is_hovered = hovered.is_some_and(|h| h.get());
         if pressed.is_some() {
-            if !on_cd {
-                pending_miracle.0 = Some(btn.0);
-            }
-            bg.0 = Color::srgba(0.42, 0.32, 0.12, 0.96);
+            bg.0 = Color::srgba(0.46, 0.34, 0.12, 0.96);
         } else if is_hovered {
             bg.0 = if on_cd {
-                Color::srgba(0.20, 0.14, 0.14, 0.90)
+                Color::srgba(0.22, 0.14, 0.14, 0.90)
             } else {
-                Color::srgba(0.26, 0.22, 0.14, 0.95)
+                Color::srgba(0.28, 0.22, 0.12, 0.95)
             };
         } else {
             bg.0 = if on_cd {
-                Color::srgba(0.12, 0.10, 0.10, 0.72)
+                Color::srgba(0.12, 0.10, 0.10, 0.65)
             } else {
-                Color::srgba(0.14, 0.12, 0.10, 0.90)
+                Color::srgba(0.14, 0.12, 0.10, 0.92)
             };
         }
+    }
+
+    if let Ok(mut bg) = rally_btn.single_mut() {
+        bg.0 = if data.build_state.rally_mode {
+            Color::srgba(0.24, 0.46, 0.88, 0.98)
+        } else {
+            Color::srgba(0.10, 0.18, 0.34, 0.92)
+        };
     }
 }
 
@@ -431,7 +610,7 @@ pub fn spawn_state_overlay(
     let (title, subtitle, button_label) = match state.get() {
         GameState::MainMenu => (
             "GOD VIEW: IRON & FAITH",
-            "Command a medieval hill fortress where citizens possess free will,\ngenerational memories decay, and The Whisperer sows heresy.",
+            "Drag to pan · Pinch to zoom · Tap to inspect · Raise Banners · Cast Miracles",
             "BEGIN REIGN",
         ),
         GameState::Paused => ("PAUSED", "Time stands still above the valley.", "RESUME"),
@@ -461,44 +640,49 @@ pub fn spawn_state_overlay(
                 row_gap: Val::Px(18.0),
                 ..default()
             },
-            BackgroundColor(Color::srgba(0.05, 0.05, 0.07, 0.72)),
+            BackgroundColor(Color::srgba(0.04, 0.05, 0.08, 0.68)),
         ))
         .with_children(|root| {
             root.spawn((
                 Text::new(title),
                 TextFont {
-                    font_size: FontSize::Px(44.0),
+                    font_size: FontSize::Px(42.0),
                     ..default()
                 },
-                TextColor(Color::srgb(0.96, 0.80, 0.34)),
+                TextColor(Color::srgb(0.98, 0.82, 0.34)),
             ));
             root.spawn((
                 Text::new(subtitle),
                 TextFont {
-                    font_size: FontSize::Px(18.0),
+                    font_size: FontSize::Px(17.0),
                     ..default()
                 },
-                TextColor(Color::srgb(0.90, 0.88, 0.82)),
+                TextColor(Color::srgb(0.92, 0.90, 0.84)),
             ));
             root.spawn((
                 Button,
                 StartButton,
                 Node {
-                    padding: UiRect::axes(Val::Px(32.0), Val::Px(12.0)),
+                    padding: UiRect::axes(Val::Px(38.0), Val::Px(16.0)),
                     border: UiRect::all(Val::Px(2.0)),
                     ..default()
                 },
-                BackgroundColor(Color::srgba(0.22, 0.16, 0.08, 0.96)),
-                BorderColor::all(Color::srgb(0.96, 0.78, 0.30)),
+                BackgroundColor(Color::srgba(0.24, 0.16, 0.06, 0.96)),
+                BorderColor::all(Color::srgb(0.98, 0.80, 0.30)),
             ))
+            .observe(
+                |_click: On<PointerClick>, mut next_state: ResMut<NextState<GameState>>| {
+                    next_state.set(GameState::Playing);
+                },
+            )
             .with_children(|btn| {
                 btn.spawn((
                     Text::new(button_label),
                     TextFont {
-                        font_size: FontSize::Px(20.0),
+                        font_size: FontSize::Px(22.0),
                         ..default()
                     },
-                    TextColor(Color::srgb(1.0, 0.92, 0.72)),
+                    TextColor(Color::srgb(1.0, 0.94, 0.76)),
                 ));
             });
         });
@@ -510,12 +694,11 @@ pub fn despawn_state_overlay(mut commands: Commands, existing: Query<Entity, Wit
     }
 }
 
-/// Handles pause hotkeys (`Esc` / `P`) and overlay button presses.
+/// Handles pause hotkeys (`Esc` / `P`) and quick start (`Enter` / `Space`).
 pub fn handle_state_transitions(
     keys: Res<ButtonInput<KeyCode>>,
     state: Res<State<GameState>>,
     mut next_state: ResMut<NextState<GameState>>,
-    buttons: Query<(), (With<StartButton>, Added<Pressed>)>,
 ) {
     if keys.just_pressed(KeyCode::KeyP) || keys.just_pressed(KeyCode::Escape) {
         match state.get() {
@@ -525,7 +708,9 @@ pub fn handle_state_transitions(
         }
     }
 
-    if !buttons.is_empty() {
+    if (keys.just_pressed(KeyCode::Enter) || keys.just_pressed(KeyCode::Space))
+        && *state.get() != GameState::Playing
+    {
         next_state.set(GameState::Playing);
     }
 }

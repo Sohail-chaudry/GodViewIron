@@ -4,6 +4,7 @@ use rand::Rng;
 use crate::GameState;
 use crate::assets_gen::glb_loader::GlbOverrideCache;
 use crate::assets_gen::procedural_meshes::spawn_unit_visual;
+use crate::assets_gen::shared_assets::SharedAssets;
 use crate::config::BalanceConfig;
 use crate::god_sim::agent::{ChronicleLog, Faction, Unit, UnitKind, WorldChronology};
 use crate::world::terrain::TerrainMap;
@@ -36,14 +37,13 @@ pub fn siege_wave_system(
     balance: Res<BalanceConfig>,
     terrain: Res<TerrainMap>,
     glb_cache: Res<GlbOverrideCache>,
+    assets: Res<SharedAssets>,
     chronology: Res<WorldChronology>,
     mut director: ResMut<SiegeWaveDirector>,
     mut chronicle: ResMut<ChronicleLog>,
     mut next_state: ResMut<NextState<GameState>>,
     units: Query<&Unit>,
     mut commands: Commands,
-    mut meshes: ResMut<Assets<Mesh>>,
-    mut materials: ResMut<Assets<StandardMaterial>>,
 ) {
     let enemy_count = units.iter().filter(|u| u.faction == Faction::Enemy).count();
     director.active_enemies = enemy_count;
@@ -87,8 +87,7 @@ pub fn siege_wave_system(
         let pos = Vec3::new(x, terrain.height_at(x, z), z);
         spawn_unit_visual(
             &mut commands,
-            &mut meshes,
-            &mut materials,
+            &assets,
             &glb_cache,
             format!("Raider W{wave}-{}", i + 1),
             UnitKind::EnemyRaider,
@@ -105,8 +104,7 @@ pub fn siege_wave_system(
         let pos = Vec3::new(x, terrain.height_at(x, z), z);
         spawn_unit_visual(
             &mut commands,
-            &mut meshes,
-            &mut materials,
+            &assets,
             &glb_cache,
             format!("Warlord Archer W{wave}-{}", i + 1),
             UnitKind::EnemyArcher,
@@ -123,8 +121,7 @@ pub fn siege_wave_system(
         let pos = Vec3::new(x, terrain.height_at(x, z), z);
         spawn_unit_visual(
             &mut commands,
-            &mut meshes,
-            &mut materials,
+            &assets,
             &glb_cache,
             format!("Siege Engine W{wave}-{}", i + 1),
             UnitKind::EnemyTrebuchet,

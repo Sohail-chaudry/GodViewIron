@@ -2,6 +2,7 @@ use bevy::prelude::*;
 
 use crate::GameState;
 use crate::assets_gen::particles::spawn_fire_smoke_burst;
+use crate::assets_gen::shared_assets::SharedAssets;
 use crate::god_sim::agent::{ChronicleLog, Faction, Unit};
 use crate::rts::economy::{Building, BuildingKind};
 
@@ -25,18 +26,16 @@ pub fn resolve_damage(current_hp: f32, damage: f32) -> f32 {
 }
 
 /// Runs melee attacks, parabolic arrow launches, trebuchet fire, and watchtower defense.
-#[allow(clippy::too_many_arguments)]
+/// Uses [`SharedAssets`] so zero GPU meshes or materials are allocated per frame.
 pub fn combat_system(
     time: Res<Time>,
+    assets: Res<SharedAssets>,
     mut commands: Commands,
-    mut meshes: ResMut<Assets<Mesh>>,
-    mut materials: ResMut<Assets<StandardMaterial>>,
     mut units: Query<(Entity, &Transform, &mut Unit)>,
     mut buildings: Query<(Entity, &Transform, &mut Building), Without<Unit>>,
 ) {
     let dt = time.delta_secs();
 
-    // Snapshot unit positions & factions for fast targeting.
     let unit_snapshot: Vec<(Entity, Vec3, Faction, f32)> = units
         .iter()
         .map(|(e, tf, u)| (e, tf.translation, u.faction, u.hp))
@@ -63,7 +62,6 @@ pub fn combat_system(
         let range = unit.kind.attack_range();
         let dmg = unit.kind.attack_damage();
 
-        // Find nearest hostile unit in range.
         let mut target_unit: Option<(Entity, Vec3, f32)> = None;
         for &(other_e, other_pos, other_fac, other_hp) in &unit_snapshot {
             if other_e == entity || other_hp <= 0.0 || !unit.faction.is_hostile_to(other_fac) {
@@ -95,7 +93,6 @@ pub fn combat_system(
             continue;
         }
 
-        // Enemies and Rebels also attack Loyalist structures.
         if unit.faction != Faction::Loyalist {
             let mut target_b: Option<(Entity, Vec3, f32)> = None;
             for &(b_e, b_pos, _, b_hp) in &building_snapshot {
@@ -127,7 +124,6 @@ pub fn combat_system(
         }
     }
 
-    // Watchtowers and the Keep automatically fire arrows at encroaching enemies.
     for (_, b_tf, mut b) in &mut buildings {
         if b.hp <= 0.0 || !matches!(b.kind, BuildingKind::Watchtower | BuildingKind::Keep) {
             continue;
@@ -158,14 +154,12 @@ pub fn combat_system(
         }
     }
 
-    // Apply melee hits.
     for (target_e, dmg) in melee_hits {
         if let Ok((_, _, mut u)) = units.get_mut(target_e) {
             u.hp = resolve_damage(u.hp, dmg);
         }
     }
 
-    // Apply building hits.
     for (b_e, dmg, ignite) in building_hits {
         if let Ok((_, _, mut b)) = buildings.get_mut(b_e) {
             b.hp = resolve_damage(b.hp, dmg);
@@ -175,34 +169,19 @@ pub fn combat_system(
         }
     }
 
-    // Spawn projectiles.
-    let arrow_mesh = meshes.add(Cuboid::new(0.08, 0.08, 0.95));
-    let boulder_mesh = meshes.add(Sphere::new(0.55).mesh().uv(8, 6));
-    let arrow_mat = materials.add(StandardMaterial {
-        base_color: Color::srgb(0.9, 0.85, 0.65),
-        unlit: true,
-        ..default()
-    });
-    let boulder_mat = materials.add(StandardMaterial {
-        base_color: Color::srgb(1.0, 0.42, 0.08),
-        emissive: LinearRgba::rgb(6.5, 2.2, 0.25),
-        unlit: true,
-        ..default()
-    });
-
     for p in projectiles_to_spawn {
         let is_boulder = p.is_boulder;
         let start = p.start;
         commands.spawn((
             Mesh3d(if is_boulder {
-                boulder_mesh.clone()
+                assets.boulder_mesh.clone()
             } else {
-                arrow_mesh.clone()
+                assets.arrow_mesh.clone()
             }),
             MeshMaterial3d(if is_boulder {
-                boulder_mat.clone()
+                assets.boulder_mat.clone()
             } else {
-                arrow_mat.clone()
+                assets.arrow_mat.clone()
             }),
             Transform::from_translation(start),
             p,
@@ -220,9 +199,8 @@ type BuildingTargetQuery<'w, 's> = Query<
 /// Updates parabolic arrow/boulder trajectories and applies splash damage on impact.
 pub fn update_projectiles_system(
     time: Res<Time>,
+    assets: Res<SharedAssets>,
     mut commands: Commands,
-    mut meshes: ResMut<Assets<Mesh>>,
-    mut materials: ResMut<Assets<StandardMaterial>>,
     mut proj_query: Query<(Entity, &mut Transform, &mut Projectile)>,
     mut units: Query<(&Transform, &mut Unit), Without<Projectile>>,
     mut buildings: BuildingTargetQuery,
@@ -260,7 +238,7 @@ pub fn update_projectiles_system(
                 }
             }
             if p.is_boulder {
-                spawn_fire_smoke_burst(&mut commands, &mut meshes, &mut materials, p.end, 8);
+                spawn_fire_smoke_burst(&mut commands, &assets, p.end, 7);
             }
             commands.entity(entity).despawn();
         }
@@ -271,10 +249,9 @@ pub fn update_projectiles_system(
 #[allow(clippy::too_many_arguments)]
 pub fn cleanup_and_burning_system(
     time: Res<Time>,
+    assets: Res<SharedAssets>,
     mut smoke_timer: Local<f32>,
     mut commands: Commands,
-    mut meshes: ResMut<Assets<Mesh>>,
-    mut materials: ResMut<Assets<StandardMaterial>>,
     mut next_state: ResMut<NextState<GameState>>,
     mut chronicle: ResMut<ChronicleLog>,
     units: Query<(Entity, &Unit)>,
@@ -302,13 +279,7 @@ pub fn cleanup_and_burning_system(
                 chronicle.push(format!("Your {} was destroyed!", b.kind.label()));
             }
         } else if b.burning && emit_smoke {
-            spawn_fire_smoke_burst(
-                &mut commands,
-                &mut meshes,
-                &mut materials,
-                tf.translation + Vec3::Y * 2.5,
-                2,
-            );
+            spawn_fire_smoke_burst(&mut commands, &assets, tf.translation + Vec3::Y * 2.5, 2);
         }
     }
 }

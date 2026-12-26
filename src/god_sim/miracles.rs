@@ -1,6 +1,7 @@
 use bevy::prelude::*;
 
 use crate::assets_gen::particles::{spawn_golden_beam, spawn_smite_pillar, spawn_tempest_ring};
+use crate::assets_gen::shared_assets::SharedAssets;
 use crate::config::BalanceConfig;
 use crate::god_sim::agent::{ChronicleLog, CitizenMind, Faction, Unit, WorldChronology};
 use crate::god_sim::memory::MemoryBank;
@@ -107,6 +108,7 @@ pub fn miracles_system(
     keys: Res<ButtonInput<KeyCode>>,
     balance: Res<BalanceConfig>,
     terrain: Res<TerrainMap>,
+    assets: Res<SharedAssets>,
     windows: Query<&Window>,
     camera_query: Query<(&Camera, &GlobalTransform), With<RtsCamera>>,
     mut cooldowns: ResMut<PowerCooldowns>,
@@ -121,12 +123,9 @@ pub fn miracles_system(
         Option<&mut MemoryBank>,
     )>,
     mut commands: Commands,
-    mut meshes: ResMut<Assets<Mesh>>,
-    mut materials: ResMut<Assets<StandardMaterial>>,
 ) {
     cooldowns.tick(time.delta_secs());
 
-    // Keyboard hotkeys for Divine Powers.
     if keys.just_pressed(KeyCode::Digit1) {
         pending.0 = Some(DivinePower::BlessingOfPlenty);
     } else if keys.just_pressed(KeyCode::Digit2) {
@@ -171,7 +170,7 @@ pub fn miracles_system(
             resources.food += 95;
             resources.wood += 65;
             resources.gold += 35;
-            spawn_golden_beam(&mut commands, &mut meshes, &mut materials, target_pos);
+            spawn_golden_beam(&mut commands, &assets, target_pos);
             for (tf, unit, mind_opt, mem_opt) in &mut units {
                 if unit.faction == Faction::Loyalist && tf.translation.distance(target_pos) < 34.0 {
                     if let Some(mut mind) = mind_opt {
@@ -184,12 +183,12 @@ pub fn miracles_system(
                 }
             }
             chronicle.push(format!(
-                "Yr {:.0}: Blessing of Plenty! Harvests surge (+95 Food, +65 Wood, +35 Gold).",
+                "Yr {:.0}: Blessing of Plenty! (+95 Food, +65 Wood, +35 Gold).",
                 chronology.year
             ));
         }
         DivinePower::PillarOfFire => {
-            spawn_smite_pillar(&mut commands, &mut meshes, &mut materials, target_pos);
+            spawn_smite_pillar(&mut commands, &assets, target_pos);
             let mut smited = 0u32;
             for (tf, mut unit, mind_opt, mem_opt) in &mut units {
                 let d = tf.translation.distance(target_pos);
@@ -206,12 +205,12 @@ pub fn miracles_system(
                 }
             }
             chronicle.push(format!(
-                "Yr {:.0}: Pillar of Fire struck the valley ({smited} foes burned)!",
+                "Yr {:.0}: Pillar of Fire struck ({smited} foes burned)!",
                 chronology.year
             ));
         }
         DivinePower::ProphetsVision => {
-            spawn_golden_beam(&mut commands, &mut meshes, &mut materials, target_pos);
+            spawn_golden_beam(&mut commands, &assets, target_pos);
             let mut anointed = false;
             for (tf, unit, mind_opt, mem_opt) in &mut units {
                 if unit.faction != Faction::Loyalist {
@@ -235,7 +234,7 @@ pub fn miracles_system(
             }
         }
         DivinePower::TempestOmen => {
-            spawn_tempest_ring(&mut commands, &mut meshes, &mut materials, target_pos);
+            spawn_tempest_ring(&mut commands, &assets, target_pos);
             let mut slowed = 0u32;
             for (tf, mut unit, _, mem_opt) in &mut units {
                 let d = tf.translation.distance(target_pos);
@@ -250,7 +249,7 @@ pub fn miracles_system(
                 }
             }
             chronicle.push(format!(
-                "Yr {:.0}: Tempest Omen engulfs the slopes ({slowed} invaders slowed).",
+                "Yr {:.0}: Tempest Omen engulfs the slopes ({slowed} slowed).",
                 chronology.year
             ));
         }

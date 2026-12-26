@@ -1,15 +1,18 @@
+use bevy::ecs::system::SystemParam;
+use bevy::input::touch::Touches;
 use bevy::prelude::*;
 use rand::Rng;
 
 use crate::assets_gen::glb_loader::GlbOverrideCache;
 use crate::assets_gen::procedural_meshes::{spawn_building_visual, spawn_unit_visual};
+use crate::assets_gen::shared_assets::SharedAssets;
 use crate::config::BalanceConfig;
 use crate::god_sim::agent::{
     ActiveEdict, ChronicleLog, CitizenMind, CitizenTrait, Faction, RallyBanner, SelectedEntity,
     Unit, UnitKind, WorldChronology,
 };
 use crate::god_sim::memory::MemoryBank;
-use crate::rts::camera::{RtsCamera, cursor_ground_pos};
+use crate::rts::camera::{RtsCamera, cursor_ground_pos, screen_to_ground_pos};
 use crate::world::terrain::TerrainMap;
 
 /// Resource stockpile types.
@@ -158,11 +161,13 @@ impl Building {
     }
 }
 
-/// Tracks optional build mode and drag-box rally placement.
+/// Tracks optional build mode, touch rally mode, and drag-box rally placement.
 #[derive(Resource, Debug, Default)]
 pub struct BuildPlacementState {
     pub pending_building: Option<BuildingKind>,
+    pub rally_mode: bool,
     pub drag_start_xz: Option<Vec2>,
+    pub pending_train: Option<UnitKind>,
 }
 
 /// Safe Bevy system that ticks resource income from villagers, farms, and shrines.
@@ -222,8 +227,6 @@ pub fn economy_tick_system(
         .min(resources.max_faith);
 }
 
-use bevy::ecs::system::SystemParam;
-
 /// Grouped world-picking and asset resources for [`player_orders_system`].
 #[derive(SystemParam)]
 pub struct OrderAssets<'w, 's> {
@@ -231,8 +234,8 @@ pub struct OrderAssets<'w, 's> {
     pub camera_query: Query<'w, 's, (&'static Camera, &'static GlobalTransform), With<RtsCamera>>,
     pub terrain: Res<'w, TerrainMap>,
     pub glb_cache: Res<'w, GlbOverrideCache>,
+    pub shared: Res<'w, SharedAssets>,
     pub meshes: ResMut<'w, Assets<Mesh>>,
-    pub materials: ResMut<'w, Assets<StandardMaterial>>,
 }
 
 /// Grouped mutable order state for [`player_orders_system`].
@@ -245,12 +248,15 @@ pub struct OrderState<'w> {
     pub chronicle: ResMut<'w, ChronicleLog>,
 }
 
-/// Handles left-click inspection, building placement (`5`-`9`), right-click/drag-box rally banners, and training (`V`/`K`/`X`).
+/// Handles desktop mouse/keyboard AND Android touch taps for inspection,
+/// building placement, unit training, and Divine Rally Banners.
 #[allow(clippy::too_many_arguments)]
 pub fn player_orders_system(
     keys: Res<ButtonInput<KeyCode>>,
     mouse: Res<ButtonInput<MouseButton>>,
+    touches: Res<Touches>,
     chronology: Res<WorldChronology>,
+    mut touch_start: Local<Option<(u64, Vec2)>>,
     mut assets: OrderAssets,
     mut state: OrderState,
     units: Query<(Entity, &Transform), With<Unit>>,
@@ -261,6 +267,7 @@ pub fn player_orders_system(
     let camera_query = &assets.camera_query;
     let terrain = &assets.terrain;
     let glb_cache = &assets.glb_cache;
+    let shared = &assets.shared;
     let resources = &mut state.resources;
     let build_state = &mut state.build_state;
     let active_edict = &mut state.active_edict;
@@ -270,31 +277,42 @@ pub fn player_orders_system(
     // Quick build selection hotkeys.
     if keys.just_pressed(KeyCode::Digit5) {
         build_state.pending_building = Some(BuildingKind::House);
-        chronicle.push("Placement mode: House (left-click terrain).");
+        build_state.rally_mode = false;
+        chronicle.push("Placement mode: House (tap/click terrain).");
     } else if keys.just_pressed(KeyCode::Digit6) {
         build_state.pending_building = Some(BuildingKind::Farm);
-        chronicle.push("Placement mode: Farm (left-click terrain).");
+        build_state.rally_mode = false;
+        chronicle.push("Placement mode: Farm (tap/click terrain).");
     } else if keys.just_pressed(KeyCode::Digit7) {
         build_state.pending_building = Some(BuildingKind::Watchtower);
-        chronicle.push("Placement mode: Watchtower (left-click terrain).");
+        build_state.rally_mode = false;
+        chronicle.push("Placement mode: Watchtower (tap/click terrain).");
     } else if keys.just_pressed(KeyCode::Digit8) {
         build_state.pending_building = Some(BuildingKind::Barracks);
-        chronicle.push("Placement mode: Barracks (left-click terrain).");
+        build_state.rally_mode = false;
+        chronicle.push("Placement mode: Barracks (tap/click terrain).");
     } else if keys.just_pressed(KeyCode::Digit9) {
         build_state.pending_building = Some(BuildingKind::Shrine);
-        chronicle.push("Placement mode: Shrine (left-click terrain).");
+        build_state.rally_mode = false;
+        chronicle.push("Placement mode: Shrine (tap/click terrain).");
     }
 
-    // Unit training hotkeys.
-    let mut train_kind = None;
+    // Unit training from hotkeys or touch HUD buttons.
     if keys.just_pressed(KeyCode::KeyV) {
-        train_kind = Some((UnitKind::Villager, 40, 0, 0));
+        build_state.pending_train = Some(UnitKind::Villager);
     } else if keys.just_pressed(KeyCode::KeyK) {
-        train_kind = Some((UnitKind::Knight, 50, 0, 25));
+        build_state.pending_train = Some(UnitKind::Knight);
     } else if keys.just_pressed(KeyCode::KeyX) {
-        train_kind = Some((UnitKind::Archer, 35, 35, 15));
+        build_state.pending_train = Some(UnitKind::Archer);
     }
-    if let Some((kind, food_cost, wood_cost, gold_cost)) = train_kind {
+
+    if let Some(kind) = build_state.pending_train.take() {
+        let (food_cost, wood_cost, gold_cost) = match kind {
+            UnitKind::Villager => (40, 0, 0),
+            UnitKind::Knight => (50, 0, 25),
+            UnitKind::Archer => (35, 35, 15),
+            _ => (0, 0, 0),
+        };
         if resources.food >= food_cost && resources.wood >= wood_cost && resources.gold >= gold_cost
         {
             resources.food -= food_cost;
@@ -314,8 +332,7 @@ pub fn player_orders_system(
             mem.record_witness("Call to the Keep");
             spawn_unit_visual(
                 &mut commands,
-                &mut assets.meshes,
-                &mut assets.materials,
+                shared,
                 glb_cache,
                 format!("{} Recruit", kind.label()),
                 kind,
@@ -330,20 +347,57 @@ pub fn player_orders_system(
                 kind.label()
             ));
         } else {
-            chronicle.push(format!("Insufficient resources to train {}.", kind.label()));
+            chronicle.push(format!("Not enough resources for {}.", kind.label()));
         }
+    }
+
+    // Track short touch taps (distinct from camera pan drags).
+    let mut tap_ground: Option<Vec2> = None;
+    for t in touches.iter_just_pressed() {
+        if touch_start.is_none() {
+            *touch_start = Some((t.id(), t.position()));
+        }
+    }
+    for t in touches.iter_just_released() {
+        if let Some((id, start_pos)) = *touch_start
+            && id == t.id()
+        {
+            *touch_start = None;
+            if start_pos.distance(t.position()) < 22.0 {
+                tap_ground = screen_to_ground_pos(t.position(), camera_query, terrain);
+            }
+        }
+    }
+
+    if let Some(xz) = tap_ground {
+        handle_world_action(
+            xz,
+            &mut commands,
+            &mut assets.meshes,
+            shared,
+            glb_cache,
+            terrain,
+            &chronology,
+            resources,
+            build_state,
+            active_edict,
+            selected,
+            chronicle,
+            &units,
+            &buildings,
+        );
+        return;
     }
 
     let ground_opt = cursor_ground_pos(windows, camera_query, terrain);
 
-    // Right-click places a Divine Rally Banner / Edict.
+    // Desktop right-click places a Divine Rally Banner / Edict.
     if mouse.just_pressed(MouseButton::Right)
         && let Some(xz) = ground_opt
     {
         place_rally_banner(
             &mut commands,
-            &mut assets.meshes,
-            &mut assets.materials,
+            shared,
             terrain,
             active_edict,
             chronicle,
@@ -352,34 +406,26 @@ pub fn player_orders_system(
         );
     }
 
-    // Left-click places a pending building or inspects a unit/building; drag-box rallies an area edict.
     if mouse.just_pressed(MouseButton::Left) {
-        if let (Some(kind), Some(xz)) = (build_state.pending_building, ground_opt) {
-            let (wood, stone, gold) = kind.cost();
-            if resources.wood >= wood && resources.stone >= stone && resources.gold >= gold {
-                resources.wood -= wood;
-                resources.stone -= stone;
-                resources.gold -= gold;
-                let pos = Vec3::new(xz.x, terrain.height_at(xz.x, xz.y), xz.y);
-                spawn_building_visual(
-                    &mut commands,
-                    &mut assets.meshes,
-                    &mut assets.materials,
-                    glb_cache,
-                    kind,
-                    pos,
-                    0.0,
-                );
-                chronicle.push(format!(
-                    "Yr {:.0}: Constructed {}.",
-                    chronology.year,
-                    kind.label()
-                ));
-                build_state.pending_building = None;
-            } else {
-                chronicle.push(format!("Not enough resources for {}.", kind.label()));
-                build_state.pending_building = None;
-            }
+        if let Some(xz) = ground_opt
+            && (build_state.pending_building.is_some() || build_state.rally_mode)
+        {
+            handle_world_action(
+                xz,
+                &mut commands,
+                &mut assets.meshes,
+                shared,
+                glb_cache,
+                terrain,
+                &chronology,
+                resources,
+                build_state,
+                active_edict,
+                selected,
+                chronicle,
+                &units,
+                &buildings,
+            );
             return;
         }
         build_state.drag_start_xz = ground_opt;
@@ -389,13 +435,11 @@ pub fn player_orders_system(
         && let (Some(start), Some(end)) = (build_state.drag_start_xz.take(), ground_opt)
     {
         if start.distance(end) > 4.5 {
-            // Drag-box creates a wide Divine Rally Edict centered in the box.
             let center = (start + end) * 0.5;
             let radius = (start.distance(end) * 0.5).clamp(8.0, 26.0);
             place_rally_banner(
                 &mut commands,
-                &mut assets.meshes,
-                &mut assets.materials,
+                shared,
                 terrain,
                 active_edict,
                 chronicle,
@@ -403,32 +447,83 @@ pub fn player_orders_system(
                 radius,
             );
         } else {
-            // Click to inspect nearest unit or building.
-            let mut closest: Option<(Entity, f32)> = None;
-            for (entity, tf) in &units {
-                let d = Vec2::new(tf.translation.x, tf.translation.z).distance(end);
-                if d < 3.6 && closest.is_none_or(|(_, best)| d < best) {
-                    closest = Some((entity, d));
-                }
-            }
-            if closest.is_none() {
-                for (entity, tf) in &buildings {
-                    let d = Vec2::new(tf.translation.x, tf.translation.z).distance(end);
-                    if d < 6.0 && closest.is_none_or(|(_, best)| d < best) {
-                        closest = Some((entity, d));
-                    }
-                }
-            }
-            selected.0 = closest.map(|(e, _)| e);
+            inspect_nearest(end, selected, &units, &buildings);
         }
     }
 }
 
 #[allow(clippy::too_many_arguments)]
-fn place_rally_banner(
+fn handle_world_action(
+    xz: Vec2,
     commands: &mut Commands,
     meshes: &mut Assets<Mesh>,
-    materials: &mut Assets<StandardMaterial>,
+    shared: &SharedAssets,
+    glb_cache: &GlbOverrideCache,
+    terrain: &TerrainMap,
+    chronology: &WorldChronology,
+    resources: &mut KingdomResources,
+    build_state: &mut BuildPlacementState,
+    active_edict: &mut ActiveEdict,
+    selected: &mut SelectedEntity,
+    chronicle: &mut ChronicleLog,
+    units: &Query<(Entity, &Transform), With<Unit>>,
+    buildings: &Query<(Entity, &Transform), With<Building>>,
+) {
+    if let Some(kind) = build_state.pending_building.take() {
+        let (wood, stone, gold) = kind.cost();
+        if resources.wood >= wood && resources.stone >= stone && resources.gold >= gold {
+            resources.wood -= wood;
+            resources.stone -= stone;
+            resources.gold -= gold;
+            let pos = Vec3::new(xz.x, terrain.height_at(xz.x, xz.y), xz.y);
+            spawn_building_visual(commands, meshes, shared, glb_cache, kind, pos, 0.0);
+            chronicle.push(format!(
+                "Yr {:.0}: Constructed {}.",
+                chronology.year,
+                kind.label()
+            ));
+        } else {
+            chronicle.push(format!("Not enough resources for {}.", kind.label()));
+        }
+        return;
+    }
+
+    if build_state.rally_mode {
+        build_state.rally_mode = false;
+        place_rally_banner(commands, shared, terrain, active_edict, chronicle, xz, 14.0);
+        return;
+    }
+
+    inspect_nearest(xz, selected, units, buildings);
+}
+
+fn inspect_nearest(
+    xz: Vec2,
+    selected: &mut SelectedEntity,
+    units: &Query<(Entity, &Transform), With<Unit>>,
+    buildings: &Query<(Entity, &Transform), With<Building>>,
+) {
+    let mut closest: Option<(Entity, f32)> = None;
+    for (entity, tf) in units {
+        let d = Vec2::new(tf.translation.x, tf.translation.z).distance(xz);
+        if d < 4.0 && closest.is_none_or(|(_, best)| d < best) {
+            closest = Some((entity, d));
+        }
+    }
+    if closest.is_none() {
+        for (entity, tf) in buildings {
+            let d = Vec2::new(tf.translation.x, tf.translation.z).distance(xz);
+            if d < 6.5 && closest.is_none_or(|(_, best)| d < best) {
+                closest = Some((entity, d));
+            }
+        }
+    }
+    selected.0 = closest.map(|(e, _)| e);
+}
+
+fn place_rally_banner(
+    commands: &mut Commands,
+    shared: &SharedAssets,
     terrain: &TerrainMap,
     active_edict: &mut ActiveEdict,
     chronicle: &mut ChronicleLog,
@@ -440,18 +535,6 @@ fn place_rally_banner(
     active_edict.timer = 18.0;
 
     let y = terrain.height_at(xz.x, xz.y);
-    let pole_mat = materials.add(StandardMaterial {
-        base_color: Color::srgb(0.92, 0.76, 0.28),
-        metallic: 0.6,
-        emissive: LinearRgba::rgb(0.8, 0.6, 0.15),
-        ..default()
-    });
-    let flag_mat = materials.add(StandardMaterial {
-        base_color: Color::srgb(0.18, 0.42, 0.88),
-        emissive: LinearRgba::rgb(0.25, 0.55, 1.4),
-        ..default()
-    });
-
     commands
         .spawn((
             Name::new("DivineRallyBanner"),
@@ -465,14 +548,19 @@ fn place_rally_banner(
         ))
         .with_children(|p| {
             p.spawn((
-                Mesh3d(meshes.add(Cylinder::new(0.1, 4.8))),
-                MeshMaterial3d(pole_mat),
-                Transform::from_xyz(0.0, 2.4, 0.0),
+                Mesh3d(shared.banner_pole.clone()),
+                MeshMaterial3d(shared.banner_pole_mat.clone()),
+                Transform::from_xyz(0.0, 2.6, 0.0),
             ));
             p.spawn((
-                Mesh3d(meshes.add(Cuboid::new(0.14, 1.4, 2.0))),
-                MeshMaterial3d(flag_mat),
-                Transform::from_xyz(0.0, 3.9, 1.0),
+                Mesh3d(shared.banner_flag.clone()),
+                MeshMaterial3d(shared.banner_flag_mat.clone()),
+                Transform::from_xyz(0.0, 4.2, 1.05),
+            ));
+            p.spawn((
+                Mesh3d(shared.banner_ring.clone()),
+                MeshMaterial3d(shared.selection_ring_mat.clone()),
+                Transform::from_xyz(0.0, 0.25, 0.0),
             ));
         });
 

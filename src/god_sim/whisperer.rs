@@ -2,6 +2,7 @@ use bevy::prelude::*;
 use rand::Rng;
 
 use crate::assets_gen::particles::spawn_whisper_wisp;
+use crate::assets_gen::shared_assets::SharedAssets;
 use crate::config::BalanceConfig;
 use crate::god_sim::agent::{ChronicleLog, CitizenMind, Faction, Unit, WorldChronology};
 use crate::rts::economy::{Building, BuildingKind};
@@ -49,18 +50,16 @@ pub fn whisperer_director_system(
     time: Res<Time>,
     balance: Res<BalanceConfig>,
     chronology: Res<WorldChronology>,
+    assets: Res<SharedAssets>,
     mut director: ResMut<WhispererDirector>,
     mut chronicle: ResMut<ChronicleLog>,
     mut citizens: Query<(Entity, &Transform, &mut Unit, &mut CitizenMind)>,
     mut buildings: Query<(&Transform, &mut Building), Without<Unit>>,
     mut commands: Commands,
-    mut meshes: ResMut<Assets<Mesh>>,
-    mut materials: ResMut<Assets<StandardMaterial>>,
 ) {
     let dt = time.delta_secs();
     let silence_years = (chronology.year - chronology.last_miracle_year).max(0.0);
 
-    // Compute realm-wide Whisperer influence from average citizen doubt.
     let mut doubt_sum = 0.0;
     let mut count = 0u32;
     let mut positions: Vec<(Entity, Vec3, Faction, f32)> = Vec::new();
@@ -75,7 +74,6 @@ pub fn whisperer_director_system(
         director.influence = (doubt_sum / f32::from(count as u16)).clamp(0.0, 100.0);
     }
 
-    // Whisperer acts faster when the realm has not seen a miracle in a long time.
     let interval = (balance.whisperer_base_interval - (silence_years * 0.08).min(3.5)).max(3.8);
     director.timer -= dt;
     if director.timer > 0.0 {
@@ -83,7 +81,6 @@ pub fn whisperer_director_system(
     }
     director.timer = interval;
 
-    // Select the most vulnerable Loyalist citizen.
     let mut best_target: Option<(Entity, Vec3, f32)> = None;
     for (entity, tf, unit, mind) in &citizens {
         if unit.faction != Faction::Loyalist {
@@ -111,12 +108,7 @@ pub fn whisperer_director_system(
         let whisper_strength = rng.random_range(12.0..22.0) + (silence_years * 0.22).min(10.0);
         mind.sow_doubt(whisper_strength);
         director.total_whispers += 1;
-        spawn_whisper_wisp(
-            &mut commands,
-            &mut meshes,
-            &mut materials,
-            tf.translation + Vec3::Y * 1.8,
-        );
+        spawn_whisper_wisp(&mut commands, &assets, tf.translation + Vec3::Y * 1.8);
 
         if mind.doubt >= 82.0 && !mind.is_prophet {
             unit.faction = Faction::Rebel;
@@ -133,7 +125,6 @@ pub fn whisperer_director_system(
         }
     }
 
-    // Corrupted citizens spread doubt to nearby loyalists and chip away at shrines.
     let rebel_positions: Vec<Vec3> = positions
         .iter()
         .filter(|(_, _, f, doubt)| *f == Faction::Rebel || *doubt > 65.0)
@@ -155,11 +146,5 @@ pub fn whisperer_director_system(
         }
     }
 
-    // Ambient violet shimmer near the target.
-    spawn_whisper_wisp(
-        &mut commands,
-        &mut meshes,
-        &mut materials,
-        target_pos + Vec3::Y * 2.4,
-    );
+    spawn_whisper_wisp(&mut commands, &assets, target_pos + Vec3::Y * 2.4);
 }
